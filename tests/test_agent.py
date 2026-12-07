@@ -136,7 +136,7 @@ def test_gemini_round_trip():
     answer = run_agent("why?", "sys", [TOOL], {"get_run_jobs": lambda run_id: "jobs!"}, p)
     assert answer == "final"
     last = sent[1][-1]
-    assert last.role == "tool"
+    assert last.role == "user"  # Gemini rejects role "tool"
     fr = last.parts[0].function_response
     assert fr.name == "get_run_jobs" and fr.response == {"result": "jobs!"}
     # The model's own tool-call turn must be sent back unchanged.

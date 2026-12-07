@@ -99,4 +99,6 @@ class GeminiConversation:
             )
             for r in results
         ]
-        self.contents.append(types.Content(role="tool", parts=parts))
+        # The Gemini API only accepts roles "user" and "model"; function
+        # responses go back under "user".
+        self.contents.append(types.Content(role="user", parts=parts))
