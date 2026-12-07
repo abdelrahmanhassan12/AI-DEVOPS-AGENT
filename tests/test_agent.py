@@ -1,62 +1,108 @@
-"""Tests for the agent loop, using a fake Claude client so no API calls
-(and no cost) are needed."""
+"""Tests for the agent loop and the providers. No real model is called:
+fakes stand in for Claude and Ollama, so tests are free and fast."""
 
 from types import SimpleNamespace as NS
 
 from devops_agent.agent import run_agent
+from devops_agent.providers import ToolCall, Turn
+from devops_agent.providers.claude import ClaudeProvider
+from devops_agent.providers.ollama import OllamaProvider, to_ollama_tool
 
 
-class FakeClient:
-    """Plays back a scripted list of responses, recording what it was sent."""
+# ---- the loop, with a provider-neutral fake ------------------------------
 
-    def __init__(self, responses):
-        self.responses = list(responses)
-        self.calls = []
-        self.beta = NS(messages=NS(create=self._create))
+class ScriptedProvider:
+    """Replays a list of Turns and records the tool results it receives."""
 
-    def _create(self, **kwargs):
-        # Snapshot the history: the agent keeps appending to the same list.
-        self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
-        return self.responses.pop(0)
+    name, model = "fake", "fake"
 
+    def __init__(self, turns):
+        self.turns, self.results = list(turns), []
 
-def tool_use(id, name, input):
-    return NS(type="tool_use", id=id, name=name, input=input)
+    def start(self, system, task, tools):
+        return self
 
+    def send(self):
+        return self.turns.pop(0)
 
-def text(t):
-    return NS(type="text", text=t)
+    def add_tool_results(self, results):
+        self.results.append(results)
 
 
 def test_loop_runs_tool_then_returns_answer():
-    client = FakeClient([
-        NS(stop_reason="tool_use", content=[tool_use("t1", "get_run_jobs", {"run_id": 7})]),
-        NS(stop_reason="end_turn", content=[text("## Root cause\nbad math")]),
+    p = ScriptedProvider([
+        Turn("", [ToolCall("1", "get_run_jobs", {"run_id": 7})], stop="tool_use"),
+        Turn("## Root cause\nbad math"),
     ])
     seen = []
     answer = run_agent(
-        "why?", "sys", tools=[], client=client,
-        handlers={"get_run_jobs": lambda run_id: f"jobs for {run_id}"},
+        "why?", "sys", [], {"get_run_jobs": lambda run_id: f"jobs for {run_id}"}, p,
         on_tool_call=lambda n, a: seen.append(n),
     )
     assert answer == "## Root cause\nbad math"
     assert seen == ["get_run_jobs"]
-    # The second request must carry the tool result back to Claude.
-    result = client.calls[1]["messages"][-1]["content"][0]
-    assert result["tool_use_id"] == "t1"
-    assert result["content"] == "jobs for 7"
-    assert result["is_error"] is False
+    assert p.results[0][0].content == "jobs for 7"
 
 
 def test_tool_errors_are_reported_not_raised():
     def boom(**_):
         raise RuntimeError("404 Not Found")
 
-    client = FakeClient([
-        NS(stop_reason="tool_use", content=[tool_use("t1", "read_file", {"path": "x"})]),
-        NS(stop_reason="end_turn", content=[text("done")]),
+    p = ScriptedProvider([
+        Turn("", [ToolCall("1", "read_file", {"path": "x"})], stop="tool_use"),
+        Turn("done"),
     ])
-    run_agent("q", "sys", tools=[], client=client, handlers={"read_file": boom})
-    result = client.calls[1]["messages"][-1]["content"][0]
-    assert result["is_error"] is True
-    assert "404" in result["content"]
+    run_agent("q", "sys", [], {"read_file": boom}, p)
+    result = p.results[0][0]
+    assert result.is_error and "404" in result.content
+
+
+# ---- Ollama translation, with a fake HTTP session -------------------------
+
+class FakeHTTP:
+    def __init__(self, replies):
+        self.replies, self.sent = list(replies), []
+
+    def post(self, url, json, timeout):
+        self.sent.append({**json, "messages": list(json["messages"])})
+        return NS(status_code=200, raise_for_status=lambda: None, json=lambda r=self.replies.pop(0): r)
+
+
+TOOL = {"name": "get_run_jobs", "description": "d", "input_schema": {"type": "object"}}
+
+
+def test_ollama_round_trip():
+    http = FakeHTTP([
+        {"message": {"role": "assistant", "content": "", "tool_calls": [
+            {"function": {"name": "get_run_jobs", "arguments": {"run_id": 7}}}]}, "done_reason": "stop"},
+        {"message": {"role": "assistant", "content": "final"}, "done_reason": "stop"},
+    ])
+    p = OllamaProvider(model="qwen3:8b", host="localhost:11434", session=http)
+    answer = run_agent("why?", "sys", [TOOL], {"get_run_jobs": lambda run_id: "jobs!"}, p)
+    assert answer == "final"
+    first = http.sent[0]
+    assert first["messages"][0] == {"role": "system", "content": "sys"}
+    assert first["tools"] == [to_ollama_tool(TOOL)]
+    # The second request carries the tool result back, matched by tool name.
+    assert http.sent[1]["messages"][-1] == {"role": "tool", "tool_name": "get_run_jobs", "content": "jobs!"}
+
+
+# ---- Claude translation, with a fake Anthropic client ---------------------
+
+def test_claude_round_trip():
+    replies = [
+        NS(stop_reason="tool_use", content=[NS(type="tool_use", id="t1", name="get_run_jobs", input={"run_id": 7})]),
+        NS(stop_reason="end_turn", content=[NS(type="text", text="final")]),
+    ]
+    sent = []
+
+    def create(**kw):
+        sent.append(list(kw["messages"]))
+        return replies.pop(0)
+
+    client = NS(beta=NS(messages=NS(create=create)))
+    p = ClaudeProvider(model="claude-opus-5-5", client=client)
+    answer = run_agent("why?", "sys", [TOOL], {"get_run_jobs": lambda run_id: "jobs!"}, p)
+    assert answer == "final"
+    result = sent[1][-1]["content"][0]
+    assert result["tool_use_id"] == "t1" and result["content"] == "jobs!"
