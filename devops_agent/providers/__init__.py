@@ -1,6 +1,7 @@
 """Pick a model provider by name.
 
     ollama  free, local (default)
+    gemini  Google Gemini API, has a free tier
     claude  Anthropic API, paid, strongest
 """
 
@@ -10,7 +11,7 @@ import os
 
 from .base import Conversation, Provider, ToolCall, ToolResult, Turn
 
-PROVIDERS = ("ollama", "claude")
+PROVIDERS = ("ollama", "gemini", "claude")
 
 
 def get_provider(name: str | None = None, model: str | None = None) -> Provider:
@@ -19,6 +20,10 @@ def get_provider(name: str | None = None, model: str | None = None) -> Provider:
         from .ollama import OllamaProvider
 
         return OllamaProvider(model=model)
+    if name == "gemini":
+        from .gemini import GeminiProvider
+
+        return GeminiProvider(model=model)
     if name == "claude":
         from .claude import ClaudeProvider
 
