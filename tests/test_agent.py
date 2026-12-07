@@ -106,3 +106,38 @@ def test_claude_round_trip():
     assert answer == "final"
     result = sent[1][-1]["content"][0]
     assert result["tool_use_id"] == "t1" and result["content"] == "jobs!"
+
+
+# ---- Gemini translation, with a fake google-genai client ------------------
+
+def test_gemini_round_trip():
+    from google.genai import types
+
+    from devops_agent.providers.gemini import GeminiProvider
+
+    def reply(parts):
+        content = types.Content(role="model", parts=parts)
+        return types.GenerateContentResponse(
+            candidates=[types.Candidate(content=content, finish_reason=types.FinishReason.STOP)]
+        )
+
+    replies = [
+        reply([types.Part(function_call=types.FunctionCall(name="get_run_jobs", args={"run_id": 7}))]),
+        reply([types.Part.from_text(text="final")]),
+    ]
+    sent = []
+
+    def generate_content(model, contents, config):
+        sent.append(list(contents))
+        return replies.pop(0)
+
+    client = NS(models=NS(generate_content=generate_content))
+    p = GeminiProvider(model="gemini-3.8-flash", client=client)
+    answer = run_agent("why?", "sys", [TOOL], {"get_run_jobs": lambda run_id: "jobs!"}, p)
+    assert answer == "final"
+    last = sent[1][-1]
+    assert last.role == "tool"
+    fr = last.parts[0].function_response
+    assert fr.name == "get_run_jobs" and fr.response == {"result": "jobs!"}
+    # The model's own tool-call turn must be sent back unchanged.
+    assert sent[1][1].parts[0].function_call.name == "get_run_jobs"
