@@ -8,8 +8,8 @@ request only after you review and approve it.
 
 | Milestone | What the agent can do | Can it change things? |
 |---|---|---|
-| **1. CI explainer** (this) | Find a failed GitHub Actions run, read its logs and files, explain the root cause, suggest a fix | No, read-only |
-| 2. Kubernetes doctor | Run read-only `kubectl` (get, describe, logs, events) on a local `kind` cluster and diagnose broken pods | No, read-only |
+| **1. CI explainer** (done) | Find a failed GitHub Actions run, read its logs and files, explain the root cause, suggest a fix | No, read-only |
+| **2. Kubernetes doctor** (this) | Run read-only `kubectl` (get, describe, logs, events) on a local `kind` cluster and diagnose broken pods | No, read-only |
 | 3. Approved PRs | Turn a suggested fix into a branch and PR, only after you type "yes" | Yes, behind an approval gate |
 
 ## How it works
@@ -19,7 +19,8 @@ request only after you review and approve it.
                      │
                      ▼
               tools (Python functions)
-              └─ GitHub: list_failed_runs, get_run_jobs, get_job_logs, read_file
+              ├─ GitHub: list_failed_runs, get_run_jobs, get_job_logs, read_file
+              └─ Kubernetes (read-only kubectl): get_resources, describe, pod_logs, get_events
 ```
 
 The loop talks to the model through a small **provider** interface
@@ -44,9 +45,11 @@ split is the main safety idea of the whole project.
 | `devops_agent/agent.py` | The agent loop (read this first) |
 | `devops_agent/providers/` | One adapter per model API: `ollama.py`, `gemini.py`, `claude.py`, and the shared shape in `base.py` |
 | `devops_agent/tools/github_tools.py` | GitHub tools: schemas Claude sees + the Python that runs them |
+| `devops_agent/tools/k8s_tools.py` | Kubernetes tools: read-only `kubectl` with strict input checks |
 | `devops_agent/prompts.py` | System prompt: the agent's job and report format |
 | `devops_agent/cli.py` | The `devops-agent` command |
 | `demo/` + `.github/workflows/demo-tests.yml` | A deliberately buggy app whose CI fails, so the agent has something to diagnose |
+| `demo/k8s/broken-apps.yaml` | Three deliberately broken apps for a local cluster |
 | `tests/` | Tests for the loop using a fake Claude (free, no API calls) |
 
 ## Setup
@@ -99,6 +102,47 @@ You will see each tool call as it happens, then a report with the root cause
 and a suggested diff.
 
 Run the offline tests with `pytest tests`.
+
+## Milestone 2: diagnose Kubernetes (Windows setup)
+
+We run a real Kubernetes cluster on your laptop with **kind** ("Kubernetes
+in Docker"): each cluster node is a Docker container. It's free, disposable,
+and you can't break anything that matters.
+
+1. **Docker Desktop**: install it (`winget install Docker.DockerDesktop`, or
+   from docker.com), choose the WSL 2 backend when asked, start it, and wait
+   until it says "Engine running".
+2. **kubectl and kind**:
+   ```powershell
+   winget install Kubernetes.kubectl
+   winget install Kubernetes.kind
+   ```
+   Open a new PowerShell window afterwards so they're on your PATH.
+3. **Create the cluster** (about a minute):
+   ```powershell
+   kind create cluster --name devops-lab
+   kubectl get nodes        # one node, STATUS Ready
+   ```
+   kind also switches kubectl to the new context, `kind-devops-lab`.
+4. **Deploy the broken apps** and give them a minute to fail:
+   ```powershell
+   kubectl apply -f demo/k8s/broken-apps.yaml
+   kubectl get pods -n demo
+   ```
+5. **Run the agent**:
+   ```powershell
+   devops-agent k8s -n demo --context kind-devops-lab --provider gemini
+   # or ask something specific:
+   devops-agent k8s -n demo --provider gemini "why can't I reach the web service?"
+   ```
+
+Clean up later with `kind delete cluster --name devops-lab`.
+
+**Safety:** the agent can only run `kubectl get`, `describe` and `logs`, and
+only on the kinds listed in `k8s_tools.py` (no Secrets). Names are checked
+before kubectl runs, and kubectl is never run through a shell. Still, always
+pass `--context` when you have more than one cluster, so it looks at the one
+you intend.
 
 ## Settings
 
