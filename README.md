@@ -15,12 +15,16 @@ request only after you review and approve it.
 ## How it works
 
 ```
- you ──► CLI ──► agent loop ◄──► Claude (Anthropic API)
+ you ──► CLI ──► agent loop ◄──► provider ──► Ollama (free, local)  or  Claude (paid API)
                      │
                      ▼
               tools (Python functions)
               └─ GitHub: list_failed_runs, get_run_jobs, get_job_logs, read_file
 ```
+
+The loop talks to the model through a small **provider** interface
+(`devops_agent/providers/base.py`). Each provider translates its API's format
+into shared `Turn` / `ToolCall` types, so the model is a setting, not a rewrite.
 
 An **agent** is just a loop around a model that can call tools:
 
@@ -38,6 +42,7 @@ split is the main safety idea of the whole project.
 | File | What it does |
 |---|---|
 | `devops_agent/agent.py` | The agent loop (read this first) |
+| `devops_agent/providers/` | One adapter per model API: `ollama.py`, `claude.py`, and the shared shape in `base.py` |
 | `devops_agent/tools/github_tools.py` | GitHub tools: schemas Claude sees + the Python that runs them |
 | `devops_agent/prompts.py` | System prompt: the agent's job and report format |
 | `devops_agent/cli.py` | The `devops-agent` command |
@@ -50,22 +55,33 @@ split is the main safety idea of the whole project.
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-# Anthropic credentials: browser sign-in (no key to manage)...
-ant auth login
-# ...or an API key from https://console.anthropic.com
-export ANTHROPIC_API_KEY=...
-
 # GitHub: a fine-grained token with read access to "Actions" and "Contents"
 # on this repo (https://github.com/settings/personal-access-tokens/new)
-export GITHUB_TOKEN=...
+export GITHUB_TOKEN=...        # PowerShell: $env:GITHUB_TOKEN = "..."
 ```
+
+### Pick a model
+
+**Free: Ollama (default).** Install from https://ollama.com/download, then:
+
+```bash
+ollama pull qwen3:8b   # about 5 GB download; needs ~8 GB of free RAM
+```
+
+Ollama runs in the background on `http://localhost:11434`. Short on RAM?
+Try `--model qwen3:4b`. Small local models are less reliable on long
+investigations than Claude, so treat their answers as a first draft.
+
+**Paid: Claude.** Strongest results. Sign in with `ant auth login` or set
+`ANTHROPIC_API_KEY`, then add `--provider claude`.
 
 ## Try it
 
 The demo workflow fails on every push (on purpose). After pushing:
 
 ```bash
-devops-agent ci <owner>/ai-devops-agent
+devops-agent ci <owner>/ai-devops-agent                    # Ollama, free
+devops-agent ci <owner>/ai-devops-agent --provider claude  # Claude
 ```
 
 You will see each tool call as it happens, then a report with the root cause
@@ -75,5 +91,8 @@ Run the offline tests with `pytest tests`.
 
 ## Settings
 
-- Model: `claude-opus-5-5` by default. Override with `DEVOPS_AGENT_MODEL`,
-  e.g. `claude-sonnet-5-5` for lower cost.
+| Setting | Flag | Env var | Default |
+|---|---|---|---|
+| Provider | `--provider` | `DEVOPS_AGENT_PROVIDER` | `ollama` |
+| Model | `--model` | `DEVOPS_AGENT_MODEL` | `qwen3:8b` (Ollama), `claude-opus-5-5` (Claude) |
+| Ollama address | | `OLLAMA_HOST` | `http://localhost:11434` |
