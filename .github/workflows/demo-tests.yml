@@ -1,9 +1,11 @@
 # A deliberately failing workflow: the demo app has a bug, so its tests fail.
 # This gives the agent a real failed run to investigate.
+# It runs only on main (and on demand) so it doesn't make every PR red.
 name: Demo tests
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
