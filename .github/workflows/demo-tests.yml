@@ -1,0 +1,20 @@
+# A deliberately failing workflow: the demo app has a bug, so its tests fail.
+# This gives the agent a real failed run to investigate.
+name: Demo tests
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pytest
+        run: pip install pytest
+      - name: Run demo tests
+        run: pytest demo -v
