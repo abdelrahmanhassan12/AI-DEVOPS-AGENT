@@ -15,7 +15,7 @@ request only after you review and approve it.
 ## How it works
 
 ```
- you ──► CLI ──► agent loop ◄──► provider ──► Ollama (free, local)  or  Claude (paid API)
+ you ──► CLI ──► agent loop ◄──► provider ──► Ollama (free, local) | Gemini (free tier) | Claude (paid)
                      │
                      ▼
               tools (Python functions)
@@ -42,7 +42,7 @@ split is the main safety idea of the whole project.
 | File | What it does |
 |---|---|
 | `devops_agent/agent.py` | The agent loop (read this first) |
-| `devops_agent/providers/` | One adapter per model API: `ollama.py`, `claude.py`, and the shared shape in `base.py` |
+| `devops_agent/providers/` | One adapter per model API: `ollama.py`, `gemini.py`, `claude.py`, and the shared shape in `base.py` |
 | `devops_agent/tools/github_tools.py` | GitHub tools: schemas Claude sees + the Python that runs them |
 | `devops_agent/prompts.py` | System prompt: the agent's job and report format |
 | `devops_agent/cli.py` | The `devops-agent` command |
@@ -72,6 +72,16 @@ Ollama runs in the background on `http://localhost:11434`. Short on RAM?
 Try `--model qwen3:4b`. Small local models are less reliable on long
 investigations than Claude, so treat their answers as a first draft.
 
+**Free tier: Gemini.** Create a key at https://aistudio.google.com/apikey,
+then set it in your shell (never in a file you commit, never in a chat):
+
+```powershell
+$env:GEMINI_API_KEY = "..."      # this terminal only
+```
+
+and add `--provider gemini`. Free-tier rate limits apply; see Google's
+rate limits page if you hit "429 Resource exhausted".
+
 **Paid: Claude.** Strongest results. Sign in with `ant auth login` or set
 `ANTHROPIC_API_KEY`, then add `--provider claude`.
 
@@ -81,6 +91,7 @@ The demo workflow fails on every push (on purpose). After pushing:
 
 ```bash
 devops-agent ci <owner>/ai-devops-agent                    # Ollama, free
+devops-agent ci <owner>/ai-devops-agent --provider gemini  # Gemini free tier
 devops-agent ci <owner>/ai-devops-agent --provider claude  # Claude
 ```
 
@@ -94,5 +105,5 @@ Run the offline tests with `pytest tests`.
 | Setting | Flag | Env var | Default |
 |---|---|---|---|
 | Provider | `--provider` | `DEVOPS_AGENT_PROVIDER` | `ollama` |
-| Model | `--model` | `DEVOPS_AGENT_MODEL` | `qwen3:8b` (Ollama), `claude-opus-5-5` (Claude) |
+| Model | `--model` | `DEVOPS_AGENT_MODEL` | `qwen3:8b` (Ollama), `gemini-3.8-flash` (Gemini), `claude-opus-5-5` (Claude) |
 | Ollama address | | `OLLAMA_HOST` | `http://localhost:11434` |
